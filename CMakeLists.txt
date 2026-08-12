@@ -61,6 +61,15 @@ endif ()
 
 add_subdirectory(src)
 
+# The standalone runtime integration tests depend on a matching, prebuilt
+# Legion tree.  Keep them off for ordinary compositor production builds.
+option(IMAGE_COMPOSITOR_BUILD_TESTS
+  "Build standalone image-compositor Legion integration tests" OFF)
+if(IMAGE_COMPOSITOR_BUILD_TESTS)
+  include(CTest)
+  add_subdirectory(test/multi_instance)
+endif()
+
 
 #------------------------------------------------------------------------------#
 # Compile OVR Visualization Library

@@ -64,9 +64,24 @@ namespace Legion {
       static CompositeFunction compositePixelsNotEqual;
       static CompositeFunction compositePixelsGEqual;
       static CompositeFunction compositePixelsAlways;
-      static CompositeFunction blendPixelsSlowly;
 
       static CompositeFunction blendPixelsFast__ONE__ADD__ONE_MINUS_SRC_ALPHA;
+
+      static void blendPixelsSlowly(
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> >,
+        int width, int height, int Z0, int Z1, bool flip,
+        const BlendState &blendState);
 
       typedef void (*ScaleFunction)(
         ImageReduction::PixelField,
@@ -89,15 +104,9 @@ namespace Legion {
         ImageReduction::PixelField gDestination,
         ImageReduction::PixelField bDestination,
         ImageReduction::PixelField aDestination,
-        ImageReduction::PixelField factors[4]
+        ImageReduction::PixelField factors[4],
+        const ImageReduction::PixelField constantColor[4]
       );
-
-      // because these are static we will only be able to support one blend
-      //  operation per Legion runtime instance at a time
-      //  TODO remove this limitation by dynamically registering these in an array
-      static GLenum mGlBlendFunctionSource;
-      static GLenum mGlBlendFunctionDestination;
-      static GLenum mBlendEquation;
     };
 
   }

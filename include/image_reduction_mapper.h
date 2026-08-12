@@ -28,8 +28,6 @@ extern int gRenderTaskID;
 
 namespace Legion {
   namespace Visualization {
-    extern int mInitialTaskID;
-
     /**
      * \class ImageReductionMapper
      * The null mapper provides an implementation of the mapper
@@ -79,4 +77,3 @@ namespace Legion {
 
 
 #endif // __IMAGE_REDUCTION_MAPPER_H__
-

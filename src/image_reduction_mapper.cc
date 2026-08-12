@@ -147,8 +147,7 @@ namespace Legion {
                                              const Machine::MemoryQuery& visible_memories)
     //--------------------------------------------------------------------------
     {
-      if (((task.task_id == gRenderTaskID) && (req.privilege == READ_ONLY)) ||
-          (task.task_id == mInitialTaskID))
+      if ((task.task_id == gRenderTaskID) && (req.privilege == READ_ONLY))
       {
         for (Machine::MemoryQuery::iterator it = visible_memories.begin(); it != visible_memories.end(); it++)
         {

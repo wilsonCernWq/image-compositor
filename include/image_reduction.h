@@ -35,8 +35,10 @@
 #endif
 
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <mutex>
+#include <type_traits>
 #include <unistd.h>
 #include <assert.h>
 
@@ -46,30 +48,53 @@
 namespace Legion {
   namespace Visualization {
 
+    struct BlendState {
+      GLenum source;
+      GLenum destination;
+      GLenum equation;
+      GLfloat constantColor[4];
+    };
+    static_assert(std::is_trivially_copyable<BlendState>::value,
+                  "BlendState must be safe to serialize");
+
+    struct ProjectionArguments {
+      int multiplier;
+      int offset;
+      int numBounds;
+
+      int projectLayer(int taskLayer) const {
+        const int projected = taskLayer * multiplier + offset;
+        return ((numBounds == 0) || (projected < numBounds)) ?
+            projected : taskLayer;
+      }
+    };
+    static_assert(std::is_trivially_copyable<ProjectionArguments>::value,
+                  "ProjectionArguments must be safe to serialize");
+
+    struct FragmentOrderInfo {
+      Rect<image_region_dimensions> worldSpaceBounds;
+      unsigned level;
+      bool valid;
+    };
+    static_assert(std::is_trivially_copyable<FragmentOrderInfo>::value,
+                  "FragmentOrderInfo must be safe to serialize");
+
     class ImageReduction {
 
     private:
 
       typedef struct {
-        ImageDescriptor imageDescriptor;
-        bool isAssociative;
-        int compositeTaskID;
+        int width;
+        int height;
         GLenum depthFunction;
-        GLenum blendFunctionSource;
-        GLenum blendFunctionDestination;
-        LogicalRegion image;
-      } ScreenSpaceArguments;
-
-      typedef struct {
-        ImageDescriptor imageDescriptor;
-        GLenum depthFunction;
-        GLenum blendFunctionSource;
-        GLenum blendFunctionDestination;
-        GLenum blendEquation;
+        BlendState blendState;
         /* camera */
         bool cameraIsOrthographic;
         GLfloat cameraData[image_region_dimensions];
+        FragmentOrderInfo fragments[2];
       } CompositeArguments;
+      static_assert(std::is_trivially_copyable<CompositeArguments>::value,
+                    "CompositeArguments must be safe to serialize");
 
       typedef struct {
         ImageDescriptor imageDescriptor;
@@ -103,16 +128,17 @@ namespace Legion {
       static void preinitializeBeforeRuntimeStarts();
 
       /**
-       * Preregister an array of simulation bounds in 3D.
-       * This is optional, required if you plan to use noncommutative reductions.
-       * Be sure to call this *before* starting the Legion runtime.
-       *
-       * @param bounds array of 6xGLfloatxnumNodes
-       * @param numBounds number of simulation elements
+       * Legacy declaration retained for source compatibility.  This entry
+       * point has no definition in the current implementation.
        */
-      static void preregisterSimulationBounds(SimulationBoundsCoordinate *bounds, int numBounds);
+      static void preregisterSimulationBounds(
+          SimulationBoundsCoordinate *bounds, int numBounds);
 
-      ImageReduction(){}
+      ImageReduction() = delete;
+      ImageReduction(const ImageReduction&) = delete;
+      ImageReduction& operator=(const ImageReduction&) = delete;
+      ImageReduction(ImageReduction&&) = delete;
+      ImageReduction& operator=(ImageReduction&&) = delete;
       /**
        * Construct an image reduction framework based on ImageDescriptor.
        *
@@ -146,7 +172,10 @@ namespace Legion {
        MapperID mapperID);
 
       /**
-       * Destroy an instance of an image reduction framework.
+       * Destroy the controller-side state of an image reduction framework.
+       * The Legion index spaces, field space, logical region, and partitions
+       * created by the constructors are not destroyed here because the class
+       * does not retain a valid destruction context.
        */
       virtual ~ImageReduction();
 
@@ -180,8 +209,8 @@ namespace Legion {
        * @param dfactor destination blend factor
        */
       void set_blend_func(GLenum sfactor, GLenum dfactor) {
-        mGlBlendFunctionSource = sfactor;
-        mGlBlendFunctionDestination = dfactor;
+        mBlendState.source = sfactor;
+        mBlendState.destination = dfactor;
       }
 
       /**
@@ -192,10 +221,10 @@ namespace Legion {
        * @param alpha constant alpha
        */
       void set_blend_color(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha) {
-        mGlConstantColor[FID_FIELD_R] = red;
-        mGlConstantColor[FID_FIELD_G] = green;
-        mGlConstantColor[FID_FIELD_B] = blue;
-        mGlConstantColor[FID_FIELD_A] = alpha;
+        mBlendState.constantColor[FID_FIELD_R] = red;
+        mBlendState.constantColor[FID_FIELD_G] = green;
+        mBlendState.constantColor[FID_FIELD_B] = blue;
+        mBlendState.constantColor[FID_FIELD_A] = alpha;
       }
 
       /**
@@ -204,7 +233,7 @@ namespace Legion {
        */
       void set_blend_equation(GLenum mode) {
         assert(mode == GL_FUNC_ADD || mode == GL_FUNC_SUBTRACT || mode == GL_FUNC_REVERSE_SUBTRACT || mode == GL_MIN || mode == GL_MAX);
-        mGlBlendEquation = mode;
+        mBlendState.equation = mode;
       }
 
       /**
@@ -321,23 +350,9 @@ namespace Legion {
       static int numTreeLevels(ImageDescriptor imageDescriptor);
       static int numTreeLevels(int numImageLayers);
 
-      static void initial_task(const Task *task,
-                               const std::vector<PhysicalRegion> &regions,
-                               Context ctx, Runtime *runtime);
-
-      static KDNode<image_region_dimensions, long long int>* findFragmentInKDTree(PhysicalRegion fragment);
-
-      static bool flipRegions(PhysicalRegion fragment0, PhysicalRegion fragment1, bool cameraIsOrthographic, float cameraData[image_region_dimensions]);
-
       static void composite_task(const Task *task,
                                  const std::vector<PhysicalRegion> &regions,
                                  Context ctx, Runtime *runtime);
-
-      void initializeRenderNodes(Runtime* runtime,
-				Context context,
-				unsigned taskID,
-				char* args,
-				int totalArgLen);
 
       static FieldSpace imageFields(Context context);
 
@@ -346,104 +361,57 @@ namespace Legion {
 
       class CompositeProjectionFunctor : public ProjectionFunctor {
       public:
-        CompositeProjectionFunctor(int offset, int multiplier, int numBounds, int id) {
-          mOffset = offset;
-          mMultiplier = multiplier;
-          mNumBounds = numBounds;
-          mID = id;
-        }
-
-        virtual LogicalRegion project(const Mappable *mappable, unsigned index,
-                                      LogicalPartition upperBound,
-                                      const DomainPoint &point) {
-          int launchDomainLayer = point[2];
+        virtual LogicalRegion project(LogicalPartition upper_bound,
+                                      const DomainPoint &point,
+                                      const Domain &launch_domain,
+                                      const void *args,
+                                      size_t size) override {
+          assert(args != nullptr);
+          assert(size == sizeof(ProjectionArguments));
+          const ProjectionArguments &projection =
+            *static_cast<const ProjectionArguments*>(args);
           DomainPoint remappedPoint = point;
-          int remappedLayer = launchDomainLayer * mMultiplier + mOffset;
-          // handle non-power of 2 simulation size
-          if(mNumBounds == 0 || remappedLayer < mNumBounds) {
-            remappedPoint[2] = remappedLayer;
-          }
+          remappedPoint[2] = projection.projectLayer(point[2]);
 
-          LogicalRegion result = Legion::Runtime::get_runtime()->get_logical_subregion_by_color(upperBound, remappedPoint);
-          return result;
+          return Legion::Runtime::get_runtime()->get_logical_subregion_by_color(
+              upper_bound, remappedPoint);
         }
 
-        virtual LogicalRegion project(LogicalPartition upper_bound, const DomainPoint &point, const Domain &launch_domain) {
-          int launchDomainLayer = point[2];
-          DomainPoint remappedPoint = point;
-          int remappedLayer = launchDomainLayer * mMultiplier + mOffset;
-          // handle non-power of 2 simulation size
-          if(mNumBounds == 0 || remappedLayer < mNumBounds) {
-            remappedPoint[2] = remappedLayer;
-          }
-
-          LogicalRegion result = Legion::Runtime::get_runtime()->get_logical_subregion_by_color(upper_bound, remappedPoint);
-          return result;
-        }
-
-        virtual LogicalRegion project(const Mappable *mappable, unsigned index, LogicalRegion upper_bound, const DomainPoint &point) {
-          assert(false);
-          LogicalRegion result;
-          return result;
-        }
-
-        virtual LogicalRegion project(LogicalRegion upper_bound, const DomainPoint &point, const Domain &launch_domain) {
-          assert(false);
-          LogicalRegion result;
-          return result;
-        }
-
-
-        int id() const{ return mID; }
-        std::string to_string() const {
-          char buffer[256];
-          sprintf(buffer, "CompositeProjectionFunctor id %d offset %d multiplier %d numNodes %d", mID, mOffset, mMultiplier, mNumBounds);
-          return std::string(buffer);
-        }
-
-        virtual bool is_exclusive(void) const{ return true; }
-        virtual unsigned get_depth(void) const{ return 0; }
-        virtual bool is_functional(void) const { return true; }
-
-      private:
-        int mOffset;
-        int mMultiplier;
-        int mNumBounds;
-        int mID;
+        virtual bool is_exclusive(void) const override { return true; }
+        virtual unsigned get_depth(void) const override { return 0; }
+        virtual bool is_functional(void) const override { return true; }
       };
 
-
-      static void createProjectionFunctors(Runtime* runtime, int numImageLayers);
-
-      void initializeNodes(Runtime* runtime, Context context);
       void initializeViewMatrix();
-      void createTreeDomains(int numTreeLevels, Runtime* runtime, ImageDescriptor mImageDescriptor);
-      void createImageRegion(IndexSpace& indexSpace, LogicalRegion &region, Domain &domain, FieldSpace& fields, legion_field_id_t fieldID[], Context context);
-      void createImagePartition(legion_field_id_t fieldID[], Context context);
-      void partitionImageByDepth(LogicalRegion image, Domain &domain, LogicalPartition &partition, Context context);
+      void createTreeDomains(int numTreeLevels);
+      void createImageRegion(IndexSpace& indexSpace, LogicalRegion &region,
+                             Domain &domain, FieldSpace& fields,
+                             Context context);
       void partitionImageByImageDescriptor(LogicalRegion image, Context ctx, Runtime* runtime, ImageDescriptor imageDescriptor);
       void partitionImageByKDTree(LogicalRegion image, LogicalPartition sourcePartition, Context ctx, Runtime* runtime, ImageDescriptor imageDescriptor);
 
-      void addCompositeArgumentsToArgmap(CompositeArguments *&argsPtr, int taskZ, ArgumentMap &argMap, int layer0, int layer1);
+      void buildKDTrees(ImageDescriptor imageDescriptor, Context ctx, Runtime *runtime);
 
-      void addRegionRequirementToCompositeLauncher(IndexTaskLauncher &launcher, int projectionFunctorID, PrivilegeMode privilege, CoherenceProperty coherence);
+      KDNode<image_region_dimensions, long long int>*
+      findFragmentInKDTree(const Rect<image_region_dimensions> &fragment) const;
 
-      static void buildKDTrees(ImageDescriptor imageDescriptor, Context ctx, Runtime *runtime);
+      static bool flipRegions(const FragmentOrderInfo &fragment0,
+                              const FragmentOrderInfo &fragment1,
+                              bool cameraIsOrthographic,
+                              const float cameraData[image_region_dimensions]);
+
+      FragmentOrderInfo fragmentOrderInfo(int layer) const;
 
       static void registerTasks();
 
       static void addImageFieldsToRequirement(RegionRequirement &req);
 
 
-      // Removed an unused declaration based on Legion's legacy accessor API.
-      static int subtreeHeight(ImageDescriptor imageDescriptor);
-
-      static FutureMap launchTreeReduction(ImageDescriptor imageDescriptor, int treeLevel,
-                                           GLenum depthFunc, GLenum blendFuncSource, GLenum blendFuncDestination, GLenum blendEquation,
-                                           int compositeTaskID, LogicalPartition sourceFragmentPartition, LogicalRegion image,
-                                           Runtime* runtime, Context context,
-                                           int maxTreeLevel,
-                                           bool cameraIsOrthographic, float cameraData[image_region_dimensions]);
+      FutureMap launchTreeReduction(ImageDescriptor imageDescriptor, int treeLevel,
+                                    GLenum depthFunc,
+                                    int compositeTaskID, LogicalPartition sourceFragmentPartition, LogicalRegion image,
+                                    Runtime* runtime, Context context,
+                                    bool cameraIsOrthographic, float cameraData[image_region_dimensions]);
 
 
       ImageDescriptor mImageDescriptor;
@@ -458,26 +426,19 @@ namespace Legion {
       Domain mRenderImageDomain;
       Domain mRenderImageColorSpace;
       LogicalPartition mRenderImagePartition;
-      Domain mDisplayDomain;
-      Domain mSourceFragmentDomain;
       GLenum mDepthFunction;
-      int mAccessorFunctorID;
       MapperID mMapperID;
+      std::vector<Domain> mHierarchicalTreeDomain;
+      static const int numMatrixElements4x4 = 16;
+      GLfloat mGlViewTransform[numMatrixElements4x4];
+      BlendState mBlendState;
+      std::unique_ptr<KDTree<image_region_dimensions, long long int>> mSimulationKDTree;
+      std::unique_ptr<KDTree<image_region_dimensions, long long int>> mImageKDTree;
 
     public:
-      static int mNodeID;
-      static std::vector<CompositeProjectionFunctor*> *mCompositeProjectionFunctor;
-      static std::vector<Domain> *mHierarchicalTreeDomain;
-      static const int numMatrixElements4x4 = 16;
-      static GLfloat mGlViewTransform[numMatrixElements4x4];
-      static PixelField mGlConstantColor[numPixelFields];
-      static GLenum mGlBlendEquation;
-      static GLenum mGlBlendFunctionSource;
-      static GLenum mGlBlendFunctionDestination;
       static TaskID mCompositeTaskID;
       static TaskID mDisplayTaskID;
-      static KDTree<image_region_dimensions, long long int>* mSimulationKDTree;
-      static KDTree<image_region_dimensions, long long int>* mImageKDTree;
+      static ProjectionID mCompositeProjectionID;
     };
 
   }

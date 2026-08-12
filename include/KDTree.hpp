@@ -62,6 +62,13 @@ public:
     mNumElements = numElements;
   }
 
+  ~KDTree() {
+    destroyRecursive(mRoot);
+  }
+
+  KDTree(const KDTree&) = delete;
+  KDTree& operator=(const KDTree&) = delete;
+
   KDNode<N, DataType>* root() const{ return mRoot; }
 
   void dump() const { dumpRecursive(mRoot); };
@@ -85,6 +92,13 @@ public:
 private:
   KDNode<N, DataType>* mRoot;
   int mNumElements;
+
+  static void destroyRecursive(KDNode<N, DataType>* node) {
+    if(node == nullptr) return;
+    destroyRecursive(node->mLeft);
+    destroyRecursive(node->mRight);
+    delete node;
+  }
 
   static int compare0(const void* element1, const void* element2) {
     KDTreeValue* e1 = (KDTreeValue*)element1;

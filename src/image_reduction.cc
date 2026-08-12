@@ -87,19 +87,9 @@ namespace Visualization {
 
 // declare module static data
 
-std::vector<ImageReduction::CompositeProjectionFunctor*> *ImageReduction::mCompositeProjectionFunctor = nullptr;
-std::vector<Domain> *ImageReduction::mHierarchicalTreeDomain = nullptr;
-GLfloat ImageReduction::mGlViewTransform[numMatrixElements4x4];
-ImageReduction::PixelField ImageReduction::mGlConstantColor[numPixelFields];
-GLenum ImageReduction::mGlBlendEquation = 0;
-GLenum ImageReduction::mGlBlendFunctionSource = 0;
-GLenum ImageReduction::mGlBlendFunctionDestination = 0;
-int mInitialTaskID = 0;
 TaskID ImageReduction::mCompositeTaskID = 0;
 TaskID ImageReduction::mDisplayTaskID = 0;
-KDTree<image_region_dimensions, long long int>* ImageReduction::mSimulationKDTree = nullptr;
-KDTree<image_region_dimensions, long long int>* ImageReduction::mImageKDTree = nullptr;
-MapperID gMapperID = 0;
+ProjectionID ImageReduction::mCompositeProjectionID = 0;
 
 /**
  * Use this constructor with your simulation partition.
@@ -112,7 +102,9 @@ ImageReduction::ImageReduction(LogicalRegion region,
                                ImageDescriptor imageDescriptor,
                                Context context,
                                Runtime *runtime,
-                               MapperID mapperID) 
+                               MapperID mapperID)
+  : mRuntime(runtime), mDepthFunction(0), mMapperID(mapperID),
+    mSimulationKDTree(nullptr), mImageKDTree(nullptr)
 {
   Domain domain = runtime->get_index_space_domain(context, launch_space);
   imageDescriptor.simulationLogicalRegion = region;
@@ -125,30 +117,21 @@ ImageReduction::ImageReduction(LogicalRegion region,
   imageDescriptor.hasPartition = true;
   imageDescriptor.numImageLayers = domain.get_volume();
   mImageDescriptor = imageDescriptor;
-  mRuntime = runtime;
-  mDepthFunction = 0;
-  mGlBlendFunctionSource = 0;
-  mGlBlendFunctionDestination = 0;
+  memset(&mBlendState, 0, sizeof(mBlendState));
   mRenderImageDomain = imageDescriptor.simulationDomain;
-  gMapperID = mapperID;
 
-  mGlBlendEquation = GL_FUNC_ADD;
-  mGlBlendFunctionSource = 0;
-  mGlBlendFunctionDestination = 0;
+  mBlendState.equation = GL_FUNC_ADD;
   mDepthFunction = 0;
-  legion_field_id_t fieldID[6];
-  createImageRegion(mSourceIndexSpace, mSourceImage, mSourceImageDomain, mSourceImageFields, fieldID, context);
-  createImagePartition(fieldID, context);
+  createImageRegion(mSourceIndexSpace, mSourceImage, mSourceImageDomain,
+                    mSourceImageFields, context);
   partitionImageByImageDescriptor(mSourceImage, context, runtime, imageDescriptor);
 __TRACE
-  initializeNodes(mRuntime, context);
-__TRACE
-  createProjectionFunctors(runtime, imageDescriptor.numImageLayers);
+  buildKDTrees(imageDescriptor, context, runtime);
 __TRACE
   partitionImageByKDTree(mSourceImage, partition, context, runtime, imageDescriptor);
 __TRACE
   initializeViewMatrix();
-  createTreeDomains(numTreeLevels(imageDescriptor), runtime, imageDescriptor);
+  createTreeDomains(numTreeLevels(imageDescriptor));
 }
 
 /**
@@ -156,43 +139,26 @@ __TRACE
  **/
 ImageReduction::ImageReduction(ImageDescriptor imageDescriptor,
                                Context context, Runtime *runtime,
-                               MapperID mapperID) {
+                               MapperID mapperID)
+  : mRuntime(runtime), mDepthFunction(0), mMapperID(mapperID),
+    mSimulationKDTree(nullptr), mImageKDTree(nullptr) {
   imageDescriptor.hasPartition = false;
   mImageDescriptor = imageDescriptor;
-  mRuntime = runtime;
+  memset(&mBlendState, 0, sizeof(mBlendState));
+  mBlendState.equation = GL_FUNC_ADD;
   mDepthFunction = 0;
-  mGlBlendFunctionSource = 0;
-  mGlBlendFunctionDestination = 0;
-
-  mGlBlendEquation = GL_FUNC_ADD;
-  mGlBlendFunctionSource = 0;
-  mGlBlendFunctionDestination = 0;
-  mDepthFunction = 0;
-  legion_field_id_t fieldID[6];
-  gMapperID = mapperID;
-
-  createImageRegion(mSourceIndexSpace, mSourceImage, mSourceImageDomain, mSourceImageFields, fieldID, context);
+  createImageRegion(mSourceIndexSpace, mSourceImage, mSourceImageDomain,
+                    mSourceImageFields, context);
   partitionImageByImageDescriptor(mSourceImage, context, runtime, imageDescriptor);
-  initializeNodes(mRuntime, context);
-  createProjectionFunctors(runtime, imageDescriptor.numImageLayers);
   mRenderImageColorSpace = mCompositeImageColorSpace;
   mRenderImageDomain = mCompositeImageDomain;
   mRenderImagePartition = mCompositeImagePartition;
 
   initializeViewMatrix();
-  createTreeDomains(numTreeLevels(imageDescriptor), runtime, imageDescriptor);
+  createTreeDomains(numTreeLevels(imageDescriptor));
 }
 
-ImageReduction::~ImageReduction() {
-  if(mHierarchicalTreeDomain != NULL) {
-    delete mHierarchicalTreeDomain;
-    mHierarchicalTreeDomain = NULL;
-  }
-  if(mCompositeProjectionFunctor != NULL) {
-    delete mCompositeProjectionFunctor;
-    mCompositeProjectionFunctor = NULL;
-  }
-}
+ImageReduction::~ImageReduction() = default;
 
 
 // this function should always be called prior to starting the Legion runtime
@@ -207,26 +173,21 @@ void ImageReduction::preinitializeBeforeRuntimeStarts() {
 // its purpose is to register tasks with the same id on all nodes
 
 void ImageReduction::registerTasks() {
+  if(mCompositeTaskID != 0) return;
+
+  mCompositeProjectionID = Legion::Runtime::generate_static_projection_id();
+  Runtime::preregister_projection_functor(
+      mCompositeProjectionID, new CompositeProjectionFunctor());
+
   {
-    if(mInitialTaskID == 0)
-      mInitialTaskID = Legion::Runtime::generate_static_task_id();
-    TaskVariantRegistrar registrar(mInitialTaskID, "initial_task");
-    registrar.add_constraint(ProcessorConstraint(Processor::LOC_PROC));
-    registrar.set_replicable();
-    registrar.set_leaf(true);
-    Runtime::preregister_task_variant<initial_task>(registrar, "initial_task");
-  }
-  {
-    if(mCompositeTaskID == 0)
-      mCompositeTaskID = Legion::Runtime::generate_static_task_id();
+    mCompositeTaskID = Legion::Runtime::generate_static_task_id();
     TaskVariantRegistrar registrar(mCompositeTaskID, "composite_task");
     registrar.add_constraint(ProcessorConstraint(Processor::LOC_PROC));
     registrar.set_leaf(true);
     Runtime::preregister_task_variant<composite_task>(registrar, "composite_task");
   }
   {
-    if(mDisplayTaskID == 0)
-      mDisplayTaskID = Legion::Runtime::generate_static_task_id();
+    mDisplayTaskID = Legion::Runtime::generate_static_task_id();
     TaskVariantRegistrar registrar(mDisplayTaskID, "display_task");
     registrar.add_constraint(ProcessorConstraint(Processor::LOC_PROC));
     Runtime::preregister_task_variant<display_task>(registrar, "display_task");
@@ -262,33 +223,11 @@ FieldSpace ImageReduction::imageFields(Context context) {
 }
 
 
-void ImageReduction::createImagePartition(legion_field_id_t fieldID[], Context context) {
-
-  // create colors (0,0,0),(0,0,1)....(0,0,n-1)
-  Point<image_region_dimensions> p0;
-  p0 = mImageDescriptor.origin();
-  Point <image_region_dimensions> p1 = mImageDescriptor.numLayers() - Point<image_region_dimensions>::ONES();
-  Rect<image_region_dimensions> color_bounds(p0, p1);
-  IndexSpace colorIndexSpace = mRuntime->create_index_space(context, color_bounds);
-
-  // partition the image into slices (0,0,0),(w-1,h-1,0)
-  IndexSpace is_parent = mSourceImage.get_index_space();
-  Transform<image_region_dimensions, image_region_dimensions> identity;
-  for(unsigned i = 0; i < image_region_dimensions; ++i) {
-    for(unsigned j = 0; j < image_region_dimensions; ++j) identity[i][j] = 0;
-    identity[i][i] = 1;
-  }
-  Point<image_region_dimensions> p2 = mImageDescriptor.layerSize()
-  - Point<image_region_dimensions>::ONES();
-  Rect<image_region_dimensions> slice(p0, p2);
-  IndexPartition ip = mRuntime->create_partition_by_restriction(context,
-         is_parent, colorIndexSpace, identity, slice, DISJOINT_COMPLETE_KIND);
-  mCompositeImagePartition = mRuntime->get_logical_partition(context, mSourceImage, ip);
-  mRuntime->attach_name(mCompositeImagePartition, "compositeImagePartition");
-}
-
-
-void ImageReduction::createImageRegion(IndexSpace& indexSpace, LogicalRegion &region, Domain &domain, FieldSpace& fields, legion_field_id_t fieldID[], Context context) {
+void ImageReduction::createImageRegion(IndexSpace& indexSpace,
+                                       LogicalRegion &region,
+                                       Domain &domain,
+                                       FieldSpace& fields,
+                                       Context context) {
 __TRACE
   Point<image_region_dimensions> p0 = mImageDescriptor.origin();
   Point <image_region_dimensions> p1 = mImageDescriptor.upperBound() - Point<image_region_dimensions>::ONES();
@@ -301,13 +240,6 @@ __TRACE
   region = mRuntime->create_logical_region(context, indexSpace, fields);
 __TRACE
   mRuntime->attach_name(region, "sourceImage");
-__TRACE
-  fieldID[0] = FID_FIELD_R;
-  fieldID[1] = FID_FIELD_G;
-  fieldID[2] = FID_FIELD_B;
-  fieldID[3] = FID_FIELD_A;
-  fieldID[4] = FID_FIELD_Z;
-  fieldID[5] = FID_FIELD_USERDATA;
 __TRACE
   // fill the region initially with ZEROES
 __TRACE
@@ -349,6 +281,7 @@ void ImageReduction::partitionImageByImageDescriptor(LogicalRegion image, Contex
   mCompositeImagePartition = runtime->get_logical_partition(ctx, image, ip);
   runtime->attach_name(mCompositeImagePartition, "compositeImagePartition");
   mCompositeImageDomain = runtime->get_index_space_domain(ctx, colorIndexSpace);
+  mCompositeImageColorSpace = mCompositeImageDomain;
 }
 
 /*
@@ -431,13 +364,13 @@ std::cout << "coloring[" << i << "] extent " << rect << " color " << coloring[i]
   // partition the coloring region by field
   IndexPartition coloringIP = mRuntime->create_partition_by_field(ctx,
     coloringExtentRegion, coloringExtentRegion, FID_FIELD_COLOR,
-    coloringIndexSpace, AUTO_GENERATE_ID, gMapperID);
+    coloringIndexSpace, AUTO_GENERATE_ID, mMapperID);
   LogicalPartition coloringPartition = runtime->get_logical_partition(ctx, coloringExtentRegion, coloringIP);
 
   renderImageIP = mRuntime->create_partition_by_image_range(
     ctx, mSourceIndexSpace, coloringPartition, coloringExtentRegion,
     FID_FIELD_EXTENT, coloringIndexSpace, DISJOINT_COMPLETE_KIND, AUTO_GENERATE_ID,
-    gMapperID);
+    mMapperID);
   }
 
 #else
@@ -484,47 +417,6 @@ int ImageReduction::numTreeLevels(ImageDescriptor imageDescriptor) {
   return numTreeLevels(imageDescriptor.numImageLayers);
 }
 
-int ImageReduction::subtreeHeight(ImageDescriptor imageDescriptor) {
-  const int totalLevels = numTreeLevels(imageDescriptor);
-  const int MAX_LEVELS_PER_SUBTREE = 7; // 128 tasks per subtree
-  return (totalLevels < MAX_LEVELS_PER_SUBTREE) ? totalLevels : MAX_LEVELS_PER_SUBTREE;
-}
-
-
-static int level2FunctorID(int level, int more) {
-  return 100 + level * 2 + more + 2000; //TODO assign ids dynamically
-}
-
-
-void ImageReduction::createProjectionFunctors(Runtime* runtime, int numImageLayers) {
-
-  // really need a lock here on mCompositeProjectionFunctor when running multithreaded locally
-  // not a problem for multinode runs
-  if(mCompositeProjectionFunctor == NULL) {
-    mCompositeProjectionFunctor = new std::vector<CompositeProjectionFunctor*>();
-
-    int numLevels = numTreeLevels(numImageLayers);
-    int multiplier = numImageLayers;
-    for(int level = 0; level < numLevels; ++level) {
-
-      ProjectionID id0 = level2FunctorID(level, 0);
-      int offset = 0;
-      CompositeProjectionFunctor* functor0 = new CompositeProjectionFunctor(offset, multiplier, numImageLayers, id0);
-      runtime->register_projection_functor(id0, functor0);
-      mCompositeProjectionFunctor->push_back(functor0);
-
-      ProjectionID id1 = level2FunctorID(level, 1);
-      offset = multiplier / 2;
-      CompositeProjectionFunctor* functor1 = new CompositeProjectionFunctor(offset, multiplier, numImageLayers, id1);
-      runtime->register_projection_functor(id1, functor1);
-      mCompositeProjectionFunctor->push_back(functor1);
-
-      multiplier /= 2;
-    }
-  }
-}
-
-
 void ImageReduction::buildKDTrees(ImageDescriptor imageDescriptor,
                                   Context ctx,
                                   Runtime *runtime) {
@@ -559,7 +451,9 @@ __TRACE
   }
 
 __TRACE
-  mSimulationKDTree = new KDTree<image_region_dimensions, long long int>(simulationElements, rect.volume());
+  mSimulationKDTree.reset(
+      new KDTree<image_region_dimensions, long long int>(simulationElements,
+                                                        rect.volume()));
   delete [] simulationElements;
 
   Rect<image_region_dimensions>* simulationExtents = new Rect<image_region_dimensions>[rect.volume()];
@@ -582,28 +476,12 @@ __TRACE
 
 __TRACE
   delete [] simulationExtents;
-  mImageKDTree = new KDTree<image_region_dimensions, long long int>(imageElements, rect.volume());
+  mImageKDTree.reset(
+      new KDTree<image_region_dimensions, long long int>(imageElements,
+                                                        rect.volume()));
   delete [] imageElements;
 __TRACE
 }
-
-
-void ImageReduction::initial_task(const Task *task,
-                                  const std::vector<PhysicalRegion> &regions,
-                                  Context ctx, Runtime *runtime) {
-
-#ifdef TRACE_TASKS
-  std::cout << describe_task(task) << std::endl;
-#endif
-__TRACE
-  ImageDescriptor imageDescriptor = *((ImageDescriptor*)task->args);
-  createProjectionFunctors(runtime, imageDescriptor.numImageLayers);
-  if(imageDescriptor.hasPartition) {
-__TRACE
-    buildKDTrees(imageDescriptor, ctx, runtime);
-  }
-}
-
 
 
 void ImageReduction::initializeViewMatrix() {
@@ -612,20 +490,16 @@ void ImageReduction::initializeViewMatrix() {
 }
 
 
-void ImageReduction::createTreeDomains(int numTreeLevels, Runtime* runtime, ImageDescriptor imageDescriptor) {
-  if(mHierarchicalTreeDomain == NULL) {
-    mHierarchicalTreeDomain = new std::vector<Domain>();
-  }
-
+void ImageReduction::createTreeDomains(int numTreeLevels) {
   Point<image_region_dimensions> numFragments = { 0, 0, mImageDescriptor.numImageLayers - 1 };
   int numLeaves = 1;
 
   for(int level = 0; level < numTreeLevels; ++level) {
-    if((unsigned)level >= mHierarchicalTreeDomain->size()) {
+    if((unsigned)level >= mHierarchicalTreeDomain.size()) {
       numFragments[2] = numLeaves - 1;
       Rect<image_region_dimensions> launchBounds(Point<image_region_dimensions>::ZEROES(), numFragments);
       Domain domain = Domain(launchBounds);
-      mHierarchicalTreeDomain->push_back(domain);
+      mHierarchicalTreeDomain.push_back(domain);
     }
     numLeaves *= 2;
   }
@@ -641,98 +515,6 @@ void ImageReduction::addImageFieldsToRequirement(RegionRequirement &req) {
   req.add_field(FID_FIELD_USERDATA);
 }
 
-
-
-void ImageReduction::initializeRenderNodes(Runtime* runtime,
-                                           Context context,
-                                           unsigned taskID,
-                                           char* args,
-                                           int totalArgLen) {
-  ArgumentMap argMap;
-  char *argsBuffer = new char[totalArgLen];
-  memcpy(argsBuffer, args, totalArgLen);
-
-  // if imageDescriptor has a partition launch over the partition
-  // otherwise launch over the image compositeImageDomain
-  Domain domain;
-  LogicalPartition partition;
-  LogicalRegion region;
-  if(mImageDescriptor.hasPartition) {
-    domain = mImageDescriptor.simulationDomain;
-    partition = mImageDescriptor.simulationLogicalPartition;
-    region = mImageDescriptor.simulationLogicalRegion;
-  } else {
-    domain = mCompositeImageDomain;
-    partition = mCompositeImagePartition;
-    region = mSourceImage;
-  }
-
-  IndexTaskLauncher launcher(taskID, domain,
-                             TaskArgument(argsBuffer, totalArgLen), argMap, Predicate::TRUE_PRED,
-                             false, gMapperID);
-  RegionRequirement req(partition, 0, READ_ONLY, EXCLUSIVE, region, gMapperID);
-  FutureMap futures = runtime->execute_index_space(context, launcher);
-  futures.wait_all_results();
-  delete [] argsBuffer;
-}
-
-
-void ImageReduction::initializeNodes(Runtime* runtime, Context context) {
-__TRACE
-  unsigned taskID = mInitialTaskID;
-  ArgumentMap argMap;
-  int totalArgLen = sizeof(mImageDescriptor);
-  char *argsBuffer = new char[totalArgLen];
-  memcpy(argsBuffer, &mImageDescriptor, sizeof(mImageDescriptor));
-
-__TRACE
-  // if imageDescriptor has a partition launch over the partition
-  // otherwise launch over the image compositeImageDomain
-  Domain domain;
-  LogicalPartition partition;
-  LogicalRegion region;
-  if(mImageDescriptor.hasPartition) {
-__TRACE
-    domain = mImageDescriptor.simulationDomain;
-    partition = mImageDescriptor.simulationLogicalPartition;
-    region = mImageDescriptor.simulationLogicalRegion;
-  } else {
-    domain = mCompositeImageDomain;
-    partition = mCompositeImagePartition;
-    region = mSourceImage;
-  }
-
-  // IndexSpace _indexSpace = region.get_index_space();
-  // Domain _domain = runtime->get_index_space_domain(context, _indexSpace);
-  // Legion::Rect<3> bounds = _domain;
-  // std::cout << "simulationLogicalRegion bounds\n"
-  //           << bounds.lo[0] << " " << bounds.lo[1] << " " << bounds.lo[2] << "\n"
-  //           << bounds.hi[0] << " " << bounds.hi[1] << " " << bounds.hi[2] << "\n";
-
-__TRACE
-  IndexTaskLauncher launcher(taskID, domain,
-                             TaskArgument(argsBuffer, totalArgLen), argMap, Predicate::TRUE_PRED,
-                             false, gMapperID);
-  RegionRequirement req(partition, 0, READ_ONLY, EXCLUSIVE, region, gMapperID);
-  if(mImageDescriptor.hasPartition) {
-    for(int i = 0; i < mImageDescriptor.numPFields; ++i) {
-      req.add_field(mImageDescriptor.pFields[i]);
-    }
-  } else {
-    addImageFieldsToRequirement(req);
-  }
-  launcher.add_region_requirement(req);
-__TRACE
-  FutureMap futures = runtime->execute_index_space(context, launcher);
-  futures.wait_all_results();
-  delete [] argsBuffer;
-__TRACE
-  if(mImageDescriptor.hasPartition) {
-__TRACE
-    buildKDTrees(mImageDescriptor, context, runtime);
-__TRACE
-  }
-}
 
 
 Legion::FutureMap
@@ -761,8 +543,8 @@ ImageReduction::launch_task_composite_domain(
 
   IndexTaskLauncher launcher(taskID, domain,
                              TaskArgument(argsBuffer, totalArgLen), argMap, Predicate::TRUE_PRED,
-                             false, gMapperID);
-  RegionRequirement req(partition, 0, READ_WRITE, EXCLUSIVE, region, gMapperID);
+                             false, mMapperID);
+  RegionRequirement req(partition, 0, READ_WRITE, EXCLUSIVE, region, mMapperID);
   if(mImageDescriptor.hasPartition) {
     for(int i = 0; i < mImageDescriptor.numPFields; ++i) {
       req.add_field(mImageDescriptor.pFields[i]);
@@ -791,17 +573,34 @@ static void dumpImage(ImageReduction::PixelField *rr, ImageReduction::PixelField
 #endif
 
 KDNode<image_region_dimensions, long long int>*
-ImageReduction::findFragmentInKDTree(PhysicalRegion fragment) {
-  Legion::DomainT<image_region_dimensions, long long int> domain =
-  fragment.get_bounds<image_region_dimensions, long long int>();
-  //Legion::Rect<image_region_dimensions> rect = domain.Rect<image_region_dimensions, long long int>();
-  Legion::Rect<image_region_dimensions> rect = (Domain)domain;
-  KDTreeValue value;
-  value.extent = rect;
+ImageReduction::findFragmentInKDTree(
+    const Rect<image_region_dimensions> &fragment) const {
+  if((mImageKDTree == nullptr) || (mSimulationKDTree == nullptr))
+    return nullptr;
+  KDTreeValue value = {};
+  value.extent = fragment;
   KDNode<image_region_dimensions, long long int>* imageNode = mImageKDTree->find(value);
+  if(imageNode == nullptr) return nullptr;
   value.extent = imageNode->mValue.extent2;
-  KDNode<image_region_dimensions, long long int>* simulationNode = mSimulationKDTree->find(value);
-  return simulationNode;
+  return mSimulationKDTree->find(value);
+}
+
+FragmentOrderInfo ImageReduction::fragmentOrderInfo(int layer) const {
+  FragmentOrderInfo info = {};
+  if((layer < 0) || (layer >= mImageDescriptor.numImageLayers)) return info;
+
+  Point<image_region_dimensions> lo(0, 0, layer);
+  Point<image_region_dimensions> hi = mImageDescriptor.upperBound() -
+                                      Point<image_region_dimensions>::ONES();
+  hi[image_region_dimensions - 1] = layer;
+  KDNode<image_region_dimensions, long long int>* node =
+      findFragmentInKDTree(Rect<image_region_dimensions>(lo, hi));
+  if(node == nullptr) return info;
+
+  info.worldSpaceBounds = node->mValue.world_space_bounds;
+  info.level = node->mLevel;
+  info.valid = true;
+  return info;
 }
 
 template<int N>
@@ -832,16 +631,13 @@ static void print(const Legion::Point<N>& p) {
   std::cout << ")";
 }
 
-bool ImageReduction::flipRegions(PhysicalRegion fragment0,
-                                 PhysicalRegion fragment1,
+bool ImageReduction::flipRegions(const FragmentOrderInfo &fragment0,
+                                 const FragmentOrderInfo &fragment1,
                                  bool cameraIsOrthographic,
-                                 float cameraData[image_region_dimensions]) 
+                                 const float cameraData[image_region_dimensions])
 {
-  if(mSimulationKDTree == nullptr) return false;
-  if(cameraData == nullptr) return false;
-
-  KDNode<image_region_dimensions, long long int>* node0 = findFragmentInKDTree(fragment0);
-  KDNode<image_region_dimensions, long long int>* node1 = findFragmentInKDTree(fragment1);
+  if((cameraData == nullptr) || !fragment0.valid || !fragment1.valid)
+    return false;
 
   // std::cout 
   //         << std::endl << "frag 0 bbox " 
@@ -853,8 +649,8 @@ bool ImageReduction::flipRegions(PhysicalRegion fragment0,
   //         << std::endl;
 
   if (cameraIsOrthographic) {
-    unsigned axis0 = node0->mLevel % image_region_dimensions; // image_region_dimensions === 3
-    unsigned axis1 = node1->mLevel % image_region_dimensions;
+    unsigned axis0 = fragment0.level % image_region_dimensions;
+    unsigned axis1 = fragment1.level % image_region_dimensions;
     float splittingPlaneNormal[image_region_dimensions] = { 0 };
     if (axis0 == axis1) {
       if(axis0 == 0) splittingPlaneNormal[1] = 1;
@@ -887,8 +683,8 @@ bool ImageReduction::flipRegions(PhysicalRegion fragment0,
   }
   else {
     Legion::Point<image_region_dimensions> center0, center1, camPos;
-    center0 = cal_center(node0->mValue.world_space_bounds);
-    center1 = cal_center(node1->mValue.world_space_bounds);
+    center0 = cal_center(fragment0.worldSpaceBounds);
+    center1 = cal_center(fragment1.worldSpaceBounds);
     for (int i = 0; i < image_region_dimensions; ++i) {
       camPos[i] = cameraData[i];
     }
@@ -913,7 +709,10 @@ void ImageReduction::composite_task(const Task *task,
   return; // performance testing
 #endif
 
-  CompositeArguments args = ((CompositeArguments*)task->args)[0];
+  assert((task->local_args != nullptr) &&
+         (task->local_arglen == sizeof(CompositeArguments)));
+  CompositeArguments args =
+      *static_cast<const CompositeArguments*>(task->local_args);
   PhysicalRegion fragment0 = regions[0];
   PhysicalRegion fragment1 = regions[1];
 
@@ -923,7 +722,9 @@ void ImageReduction::composite_task(const Task *task,
   int Z1 = domain1.lo()[2];
 
   ImageReductionComposite::CompositeFunction* compositeFunction;
-  compositeFunction = ImageReductionComposite::compositeFunctionPointer(args.depthFunction, args.blendFunctionSource, args.blendFunctionDestination, args.blendEquation);
+  compositeFunction = ImageReductionComposite::compositeFunctionPointer(
+      args.depthFunction, args.blendState.source, args.blendState.destination,
+      args.blendState.equation);
 
   const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > r0(fragment0, FID_FIELD_R);
   const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > g0(fragment0, FID_FIELD_G);
@@ -939,12 +740,23 @@ void ImageReduction::composite_task(const Task *task,
   const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > z1(fragment1, FID_FIELD_Z);
   const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > userdata1(fragment1, FID_FIELD_USERDATA);
 
-  bool flip = flipRegions(fragment0, fragment1, args.cameraIsOrthographic, args.cameraData);
+  bool flip = flipRegions(args.fragments[0], args.fragments[1],
+                          args.cameraIsOrthographic, args.cameraData);
 #if 0
   std::cout << __FUNCTION__ << " Z0 " << Z0 << " Z1 " << Z1 << " (r0,g0,b0) << " << r0[0] << " " << g0[0] << " " << b0[0] << " (r1,g1,b1) " << r1[0] << " " << g1[0] << " " << b1[0] << std::endl;
 #endif
-  compositeFunction(r0, g0, b0, a0, z0, userdata0, r1, g1, b1, a1, z1, userdata1,
-                    args.imageDescriptor.width, args.imageDescriptor.height, Z0, Z1, flip);
+  if(compositeFunction != nullptr) {
+    compositeFunction(r0, g0, b0, a0, z0, userdata0,
+                      r1, g1, b1, a1, z1, userdata1,
+                      args.width, args.height,
+                      Z0, Z1, flip);
+  } else {
+    ImageReductionComposite::blendPixelsSlowly(
+        r0, g0, b0, a0, z0, userdata0,
+        r1, g1, b1, a1, z1, userdata1,
+        args.width, args.height,
+        Z0, Z1, flip, args.blendState);
+  }
 
 
 }
@@ -954,39 +766,54 @@ void ImageReduction::composite_task(const Task *task,
 
 
 FutureMap ImageReduction::launchTreeReduction(ImageDescriptor imageDescriptor, int treeLevel,
-                                              GLenum depthFunc, GLenum blendFuncSource,
-                                              GLenum blendFuncDestination, GLenum blendEquation,
+                                              GLenum depthFunc,
                                               int compositeTaskID, LogicalPartition sourcePartition,
                                               LogicalRegion image,
                                               Runtime* runtime, Context context,
-                                              int maxTreeLevel,
                                               bool cameraIsOrthographic, float cameraData[image_region_dimensions])
 {
-  Domain launchDomain = (*mHierarchicalTreeDomain)[treeLevel - 1];
-  int index = (treeLevel - 1) * 2;
-  CompositeProjectionFunctor* functor0 = (*mCompositeProjectionFunctor)[index];
-  CompositeProjectionFunctor* functor1 = (*mCompositeProjectionFunctor)[index + 1];
+  Domain launchDomain = mHierarchicalTreeDomain[treeLevel - 1];
+  ProjectionArguments projection0 = {};
+  ProjectionArguments projection1 = {};
+  // Keep the legacy reduction multipliers.  Their non-power-of-two behavior
+  // is intentionally unchanged; multi-instance isolation does not repair that
+  // separate reduction-tree algorithm.
+  projection0.multiplier = projection1.multiplier =
+      imageDescriptor.numImageLayers >> (treeLevel - 1);
+  projection0.offset = 0;
+  projection1.offset = projection0.multiplier / 2;
+  projection0.numBounds = projection1.numBounds =
+      imageDescriptor.numImageLayers;
 
   ArgumentMap argMap;
-  CompositeArguments args;
-  args.imageDescriptor = imageDescriptor;
-  args.depthFunction = depthFunc;
-  args.blendFunctionSource = blendFuncSource;
-  args.blendFunctionDestination = blendFuncDestination;
-  args.blendEquation = blendEquation;
-  args.cameraIsOrthographic = cameraIsOrthographic;
-  memcpy(args.cameraData, cameraData, sizeof(args.cameraData));
-  IndexTaskLauncher treeCompositeLauncher(compositeTaskID, launchDomain,
-                                          TaskArgument(&args, sizeof(args)), argMap, Predicate::TRUE_PRED, false,
-                                          gMapperID);
+  for(Domain::DomainPointIterator it(launchDomain); it; it++) {
+    CompositeArguments args = {};
+    args.width = imageDescriptor.width;
+    args.height = imageDescriptor.height;
+    args.depthFunction = depthFunc;
+    args.blendState = mBlendState;
+    args.cameraIsOrthographic = cameraIsOrthographic;
+    memcpy(args.cameraData, cameraData, sizeof(args.cameraData));
+    const int taskZ = it.p[2];
+    args.fragments[0] = fragmentOrderInfo(projection0.projectLayer(taskZ));
+    args.fragments[1] = fragmentOrderInfo(projection1.projectLayer(taskZ));
+    argMap.set_point(it.p, TaskArgument(&args, sizeof(args)));
+  }
 
-  RegionRequirement req0(sourcePartition, functor0->id(),
-                         READ_WRITE, EXCLUSIVE, image, gMapperID);
+  IndexTaskLauncher treeCompositeLauncher(compositeTaskID, launchDomain,
+                                          TaskArgument(), argMap,
+                                          Predicate::TRUE_PRED, false,
+                                          mMapperID);
+
+  RegionRequirement req0(sourcePartition, mCompositeProjectionID,
+                         READ_WRITE, EXCLUSIVE, image, mMapperID);
+  req0.set_projection_args(&projection0, sizeof(projection0));
   addImageFieldsToRequirement(req0);
   treeCompositeLauncher.add_region_requirement(req0);
 
-  RegionRequirement req1(sourcePartition, functor1->id(),
-                         READ_WRITE, EXCLUSIVE, image, gMapperID);
+  RegionRequirement req1(sourcePartition, mCompositeProjectionID,
+                         READ_WRITE, EXCLUSIVE, image, mMapperID);
+  req1.set_projection_args(&projection1, sizeof(projection1));
   addImageFieldsToRequirement(req1);
   treeCompositeLauncher.add_region_requirement(req1);
 
@@ -994,8 +821,8 @@ FutureMap ImageReduction::launchTreeReduction(ImageDescriptor imageDescriptor, i
 
   if(treeLevel > 1) {
     futures = launchTreeReduction(imageDescriptor, treeLevel - 1, depthFunc,
-                                  blendFuncSource, blendFuncDestination, blendEquation, compositeTaskID,
-                                  sourcePartition, image, runtime, context, maxTreeLevel, 
+                                  compositeTaskID, sourcePartition, image,
+                                  runtime, context,
                                   cameraIsOrthographic, cameraData);
   }
 
@@ -1006,9 +833,8 @@ FutureMap ImageReduction::reduceImagesOrthographic(Context context, float camera
   int maxTreeLevel = numTreeLevels(mImageDescriptor);
   if(maxTreeLevel > 0) {
     return launchTreeReduction(mImageDescriptor, maxTreeLevel, mDepthFunction,
-                               mGlBlendFunctionSource, mGlBlendFunctionDestination, mGlBlendEquation,
                                mCompositeTaskID, mCompositeImagePartition, mSourceImage, mRuntime,
-                               context, maxTreeLevel, true, cameraDirection);
+                               context, true, cameraDirection);
   } else {
     return FutureMap();
   }
@@ -1018,9 +844,8 @@ FutureMap ImageReduction::reduceImagesPerspective(Context context, float cameraL
   int maxTreeLevel = numTreeLevels(mImageDescriptor);
   if(maxTreeLevel > 0) {
     return launchTreeReduction(mImageDescriptor, maxTreeLevel, mDepthFunction,
-                               mGlBlendFunctionSource, mGlBlendFunctionDestination, mGlBlendEquation,
                                mCompositeTaskID, mCompositeImagePartition, mSourceImage, mRuntime,
-                               context, maxTreeLevel, false, cameraLocation);
+                               context, false, cameraLocation);
   } else {
     return FutureMap();
   }
@@ -1094,11 +919,11 @@ void ImageReduction::display_task(const Task *task,
 Future ImageReduction::display(int t, Context context) {
   DisplayArguments args = { mImageDescriptor, t };
   TaskLauncher taskLauncher(mDisplayTaskID, TaskArgument(&args, sizeof(args)),
-                            Predicate::TRUE_PRED, gMapperID);
+                            Predicate::TRUE_PRED, mMapperID);
   DomainPoint origin = DomainPoint(Point<image_region_dimensions>::ZEROES());
   LogicalRegion displayPlane = mRuntime->get_logical_subregion_by_color(mCompositeImagePartition, origin);
   RegionRequirement req(displayPlane, READ_ONLY, EXCLUSIVE,
-                        mSourceImage, gMapperID);
+                        mSourceImage, mMapperID);
   addImageFieldsToRequirement(req);
   taskLauncher.add_region_requirement(req);
   Future displayFuture = mRuntime->execute_task(context, taskLauncher);

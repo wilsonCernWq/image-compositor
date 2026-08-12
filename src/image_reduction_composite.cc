@@ -18,12 +18,6 @@
 namespace Legion {
 namespace Visualization {
 
-// declare static data
-GLenum ImageReductionComposite::mGlBlendFunctionSource;
-GLenum ImageReductionComposite::mGlBlendFunctionDestination;
-GLenum ImageReductionComposite::mBlendEquation;
-
-
 inline void ImageReductionComposite::compositePixelsNever(const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > r0,
                                                           const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > g0,
                                                           const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > b0,
@@ -575,85 +569,6 @@ static inline void gl_one_minus_dst_alpha(
 
 
 
-static inline void gl_constant_color(
-                                     ImageReduction::PixelField rSource,
-                                     ImageReduction::PixelField gSource,
-                                     ImageReduction::PixelField bSource,
-                                     ImageReduction::PixelField aSource,
-                                     ImageReduction::PixelField rDestination,
-                                     ImageReduction::PixelField gDestination,
-                                     ImageReduction::PixelField bDestination,
-                                     ImageReduction::PixelField aDestination,
-                                     ImageReduction::PixelField factors[4]
-                                     ) {
-  factors[ImageReduction::FID_FIELD_R] = ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_R];
-  factors[ImageReduction::FID_FIELD_G] = ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_G];
-  factors[ImageReduction::FID_FIELD_B] = ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_B];
-  factors[ImageReduction::FID_FIELD_A] = ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-}
-
-
-
-static inline void gl_one_minus_constant_color(
-                                               ImageReduction::PixelField rSource,
-                                               ImageReduction::PixelField gSource,
-                                               ImageReduction::PixelField bSource,
-                                               ImageReduction::PixelField aSource,
-                                               ImageReduction::PixelField rDestination,
-                                               ImageReduction::PixelField gDestination,
-                                               ImageReduction::PixelField bDestination,
-                                               ImageReduction::PixelField aDestination,
-                                               ImageReduction::PixelField factors[4]
-                                               ) {
-  factors[ImageReduction::FID_FIELD_R] = 1.0f - ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_R];
-  factors[ImageReduction::FID_FIELD_G] = 1.0f - ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_G];
-  factors[ImageReduction::FID_FIELD_B] = 1.0f - ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_B];
-  factors[ImageReduction::FID_FIELD_A] = 1.0f - ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-
-}
-
-
-
-static inline void gl_constant_alpha(
-                                     ImageReduction::PixelField rSource,
-                                     ImageReduction::PixelField gSource,
-                                     ImageReduction::PixelField bSource,
-                                     ImageReduction::PixelField aSource,
-                                     ImageReduction::PixelField rDestination,
-                                     ImageReduction::PixelField gDestination,
-                                     ImageReduction::PixelField bDestination,
-                                     ImageReduction::PixelField aDestination,
-                                     ImageReduction::PixelField factors[4]
-                                     ) {
-  //TODO make this a local var to be consistent
-  factors[ImageReduction::FID_FIELD_R] = ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-  factors[ImageReduction::FID_FIELD_G] = ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-  factors[ImageReduction::FID_FIELD_B] = ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-  factors[ImageReduction::FID_FIELD_A] = ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-}
-
-
-
-static inline void gl_one_minus_constant_alpha(
-                                               ImageReduction::PixelField rSource,
-                                               ImageReduction::PixelField gSource,
-                                               ImageReduction::PixelField bSource,
-                                               ImageReduction::PixelField aSource,
-                                               ImageReduction::PixelField rDestination,
-                                               ImageReduction::PixelField gDestination,
-                                               ImageReduction::PixelField bDestination,
-                                               ImageReduction::PixelField aDestination,
-                                               ImageReduction::PixelField factors[4]
-                                               ) {
-  //TODO make this a local var to be consistent
-  factors[ImageReduction::FID_FIELD_R] = 1.0f - ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-  factors[ImageReduction::FID_FIELD_G] = 1.0f - ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-  factors[ImageReduction::FID_FIELD_B] = 1.0f - ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-  factors[ImageReduction::FID_FIELD_A] = 1.0f - ImageReduction::mGlConstantColor[ImageReduction::FID_FIELD_A];
-}
-
-
-
 static inline void gl_src_alpha_saturate(
                                          ImageReduction::PixelField rSource,
                                          ImageReduction::PixelField gSource,
@@ -687,7 +602,8 @@ void ImageReductionComposite::callScaleFunction(GLenum blendFunction,
                                                 ImageReduction::PixelField g1,
                                                 ImageReduction::PixelField b1,
                                                 ImageReduction::PixelField a1,
-                                                ImageReduction::PixelField factors[4]
+                                                ImageReduction::PixelField factors[4],
+                                                const ImageReduction::PixelField constantColor[4]
                                                 ) {
   switch(blendFunction) {
     case GL_ZERO: gl_zero(r0, g0, b0, a0, r1, g1, b1, a1, factors); break;
@@ -700,10 +616,20 @@ void ImageReductionComposite::callScaleFunction(GLenum blendFunction,
     case GL_ONE_MINUS_SRC_ALPHA: gl_one_minus_src_alpha(r0, g0, b0, a0, r1, g1, b1, a1, factors); break;
     case GL_DST_ALPHA: gl_dst_alpha(r0, g0, b0, a0, r1, g1, b1, a1, factors); break;
     case GL_ONE_MINUS_DST_ALPHA: gl_one_minus_dst_alpha(r0, g0, b0, a0, r1, g1, b1, a1, factors); break;
-    case GL_CONSTANT_COLOR: gl_constant_color(r0, g0, b0, a0, r1, g1, b1, a1, factors); break;
-    case GL_ONE_MINUS_CONSTANT_COLOR: gl_one_minus_constant_color(r0, g0, b0, a0, r1, g1, b1, a1, factors); break;
-    case GL_CONSTANT_ALPHA: gl_constant_alpha(r0, g0, b0, a0, r1, g1, b1, a1, factors); break;
-    case GL_ONE_MINUS_CONSTANT_ALPHA: gl_one_minus_constant_alpha(r0, g0, b0, a0, r1, g1, b1, a1, factors); break;
+    case GL_CONSTANT_COLOR:
+      for(int i = 0; i < 4; ++i) factors[i] = constantColor[i];
+      break;
+    case GL_ONE_MINUS_CONSTANT_COLOR:
+      for(int i = 0; i < 4; ++i) factors[i] = 1.0f - constantColor[i];
+      break;
+    case GL_CONSTANT_ALPHA:
+      for(int i = 0; i < 4; ++i)
+        factors[i] = constantColor[ImageReduction::FID_FIELD_A];
+      break;
+    case GL_ONE_MINUS_CONSTANT_ALPHA:
+      for(int i = 0; i < 4; ++i)
+        factors[i] = 1.0f - constantColor[ImageReduction::FID_FIELD_A];
+      break;
     case GL_SRC_ALPHA_SATURATE: gl_src_alpha_saturate(r0, g0, b0, a0, r1, g1, b1, a1, factors); break;
       // a few of these blend functions are not supported in our local OpenGL gl.h
       // note that we have no concept of SRC1
@@ -765,7 +691,7 @@ void ImageReductionComposite::callScaleFunction(GLenum blendFunction,
 //   of the cross product of blendFunctionSource X blendFunctionDestination.
 //   that is just too much coding for now, do this if performance becomes a problem.
 
-inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > r0,
+void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > r0,
                                                        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > g0,
                                                        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > b0,
                                                        const FieldAccessor<READ_WRITE, ImageReduction::PixelField, image_region_dimensions, coord_t, Realm::AffineAccessor<ImageReduction::PixelField, image_region_dimensions, coord_t> > a0,
@@ -781,7 +707,8 @@ inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_
                                                        int height,
                                                        int Z0,
                                                        int Z1,
-                                                       bool flip
+                                                       bool flip,
+                                                       const BlendState &blendState
                                                        ) {
 
 
@@ -792,7 +719,7 @@ inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_
 
       if (flip) {
 
-        callScaleFunction(mGlBlendFunctionSource,
+        callScaleFunction(blendState.source,
                           r1[x][y][Z1],
                           g1[x][y][Z1],
                           b1[x][y][Z1],
@@ -801,8 +728,8 @@ inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_
                           g0[x][y][Z0],
                           b0[x][y][Z0],
                           a0[x][y][Z0],
-                          sourceFactor);
-        callScaleFunction(mGlBlendFunctionDestination,
+                          sourceFactor, blendState.constantColor);
+        callScaleFunction(blendState.destination,
                           r1[x][y][Z1],
                           g1[x][y][Z1],
                           b1[x][y][Z1],
@@ -811,7 +738,7 @@ inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_
                           g0[x][y][Z0],
                           b0[x][y][Z0],
                           a0[x][y][Z0],
-                          destinationFactor);
+                          destinationFactor, blendState.constantColor);
 
         ImageReduction::PixelField rSource = r1[x][y][Z1] * sourceFactor[ImageReduction::FID_FIELD_R];
         ImageReduction::PixelField gSource = g1[x][y][Z1] * sourceFactor[ImageReduction::FID_FIELD_G];
@@ -822,7 +749,7 @@ inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_
         ImageReduction::PixelField bDestination = b0[x][y][Z0] * destinationFactor[ImageReduction::FID_FIELD_B];
         ImageReduction::PixelField aDestination = a0[x][y][Z0] * destinationFactor[ImageReduction::FID_FIELD_A];
 
-        switch(mBlendEquation) {
+        switch(blendState.equation) {
           case GL_FUNC_ADD:
             r1[x][y][Z1] = rSource + rDestination;
             g1[x][y][Z1] = gSource + gDestination;
@@ -869,7 +796,7 @@ inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_
 
       } else {
 
-        callScaleFunction(mGlBlendFunctionSource,
+        callScaleFunction(blendState.source,
                           r0[x][y][Z0],
                           g0[x][y][Z0],
                           b0[x][y][Z0],
@@ -878,8 +805,8 @@ inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_
                           g1[x][y][Z1],
                           b1[x][y][Z1],
                           a1[x][y][Z1],
-                          sourceFactor);
-        callScaleFunction(mGlBlendFunctionDestination,
+                          sourceFactor, blendState.constantColor);
+        callScaleFunction(blendState.destination,
                           r0[x][y][Z0],
                           g0[x][y][Z0],
                           b0[x][y][Z0],
@@ -888,7 +815,7 @@ inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_
                           g1[x][y][Z1],
                           b1[x][y][Z1],
                           a1[x][y][Z1],
-                          destinationFactor);
+                          destinationFactor, blendState.constantColor);
 
 
         ImageReduction::PixelField rSource = r0[x][y][Z0] * sourceFactor[ImageReduction::FID_FIELD_R];
@@ -900,7 +827,7 @@ inline void ImageReductionComposite::blendPixelsSlowly(const FieldAccessor<READ_
         ImageReduction::PixelField bDestination = b1[x][y][Z1] * destinationFactor[ImageReduction::FID_FIELD_B];
         ImageReduction::PixelField aDestination = a1[x][y][Z1] * destinationFactor[ImageReduction::FID_FIELD_A];
 
-        switch(mBlendEquation) {
+        switch(blendState.equation) {
           case GL_FUNC_ADD:
             r0[x][y][Z0] = rSource + rDestination;
             g0[x][y][Z0] = gSource + gDestination;
@@ -955,10 +882,6 @@ inline void ImageReductionComposite::blendPixelsFast__ONE__ADD__ONE_MINUS_SRC_AL
   const field_accessor_t userdata1,
   int width, int height, int Z0, int Z1, bool flip) 
 {
-  assert(mGlBlendFunctionSource == GL_ONE);
-  assert(mGlBlendFunctionDestination == GL_ONE_MINUS_SRC_ALPHA);
-  assert(mBlendEquation == GL_FUNC_ADD);
-
   if (flip) {
 
     for(int y = 0; y < height; ++y) {
@@ -970,32 +893,10 @@ inline void ImageReductionComposite::blendPixelsFast__ONE__ADD__ONE_MINUS_SRC_AL
         sourceFactor[ImageReduction::FID_FIELD_G] =
         sourceFactor[ImageReduction::FID_FIELD_B] = 
         sourceFactor[ImageReduction::FID_FIELD_A] = 1;
-        // callScaleFunction(mGlBlendFunctionSource,
-        //                   r1[x][y][Z1],
-        //                   g1[x][y][Z1],
-        //                   b1[x][y][Z1],
-        //                   a1[x][y][Z1],
-        //                   r0[x][y][Z0],
-        //                   g0[x][y][Z0],
-        //                   b0[x][y][Z0],
-        //                   a0[x][y][Z0],
-        //                   sourceFactor);
-
         destinationFactor[ImageReduction::FID_FIELD_R] = 
         destinationFactor[ImageReduction::FID_FIELD_G] =
         destinationFactor[ImageReduction::FID_FIELD_B] = 
         destinationFactor[ImageReduction::FID_FIELD_A] = 1.0f - a1[x][y][Z1];
-        // callScaleFunction(mGlBlendFunctionDestination,
-        //                   r1[x][y][Z1],
-        //                   g1[x][y][Z1],
-        //                   b1[x][y][Z1],
-        //                   a1[x][y][Z1],
-        //                   r0[x][y][Z0],
-        //                   g0[x][y][Z0],
-        //                   b0[x][y][Z0],
-        //                   a0[x][y][Z0],
-        //                   destinationFactor);
-
         ImageReduction::PixelField rSource = r1[x][y][Z1] * sourceFactor[ImageReduction::FID_FIELD_R];
         ImageReduction::PixelField gSource = g1[x][y][Z1] * sourceFactor[ImageReduction::FID_FIELD_G];
         ImageReduction::PixelField bSource = b1[x][y][Z1] * sourceFactor[ImageReduction::FID_FIELD_B];
@@ -1034,32 +935,10 @@ inline void ImageReductionComposite::blendPixelsFast__ONE__ADD__ONE_MINUS_SRC_AL
         sourceFactor[ImageReduction::FID_FIELD_G] =
         sourceFactor[ImageReduction::FID_FIELD_B] = 
         sourceFactor[ImageReduction::FID_FIELD_A] = 1;
-        // callScaleFunction(mGlBlendFunctionSource,
-        //                   r0[x][y][Z0],
-        //                   g0[x][y][Z0],
-        //                   b0[x][y][Z0],
-        //                   a0[x][y][Z0],
-        //                   r1[x][y][Z1],
-        //                   g1[x][y][Z1],
-        //                   b1[x][y][Z1],
-        //                   a1[x][y][Z1],
-        //                   sourceFactor);
-
         destinationFactor[ImageReduction::FID_FIELD_R] = 
         destinationFactor[ImageReduction::FID_FIELD_G] =
         destinationFactor[ImageReduction::FID_FIELD_B] = 
         destinationFactor[ImageReduction::FID_FIELD_A] = 1.0f - a0[x][y][Z0];
-        // callScaleFunction(mGlBlendFunctionDestination,
-        //                   r0[x][y][Z0],
-        //                   g0[x][y][Z0],
-        //                   b0[x][y][Z0],
-        //                   a0[x][y][Z0],
-        //                   r1[x][y][Z1],
-        //                   g1[x][y][Z1],
-        //                   b1[x][y][Z1],
-        //                   a1[x][y][Z1],
-        //                   destinationFactor);
-
         ImageReduction::PixelField rSource = r0[x][y][Z0] * sourceFactor[ImageReduction::FID_FIELD_R];
         ImageReduction::PixelField gSource = g0[x][y][Z0] * sourceFactor[ImageReduction::FID_FIELD_G];
         ImageReduction::PixelField bSource = b0[x][y][Z0] * sourceFactor[ImageReduction::FID_FIELD_B];
@@ -1102,19 +981,13 @@ ImageReductionComposite::CompositeFunction* ImageReductionComposite::compositeFu
     }
   } 
   else {
-
-    mGlBlendFunctionSource = blendFunctionSource;
-    mGlBlendFunctionDestination = blendFunctionDestination;
-    mBlendEquation = blendEquation;
-
-    if (mGlBlendFunctionSource == GL_ONE && mGlBlendFunctionDestination == GL_ONE_MINUS_SRC_ALPHA && mBlendEquation == GL_FUNC_ADD) {
+    if (blendFunctionSource == GL_ONE &&
+        blendFunctionDestination == GL_ONE_MINUS_SRC_ALPHA &&
+        blendEquation == GL_FUNC_ADD) {
       return blendPixelsFast__ONE__ADD__ONE_MINUS_SRC_ALPHA;
     }
     else {
-      std::cout << "mGlBlendFunctionSource: " << blendFunctionSource << std::endl;
-      std::cout << "mGlBlendFunctionDestination: " << blendFunctionDestination << std::endl;
-      std::cout << "mBlendEquation: " << blendEquation << std::endl;
-      return blendPixelsSlowly;
+      return nullptr;
     }
 
   }
