@@ -128,12 +128,16 @@ namespace Legion {
        * Construct an image reduction framework based on an existing partition.
        *
        * @param partition defines an existing partition with one node per subregion
+       * @param launch_space defines the simulation points that launch render tasks;
+       *        pass this explicitly when the partition color space contains empty
+       *        or otherwise non-renderable colors
        * @param imageDescriptor defines dimensions of current image
        * @param ctx Legion context
        * @param runtime  Legion runtime
        */
        ImageReduction(LogicalRegion region,
        LogicalPartition partition,
+       IndexSpace launch_space,
        legion_field_id_t pFields[],
        int numPFields,
        ImageDescriptor imageDescriptor,

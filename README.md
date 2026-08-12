@@ -250,12 +250,19 @@ void cxx_initialize(
   Context ctx = CObjectWrapper::unwrap(ctx_)->context();
   LogicalRegion region = CObjectWrapper::unwrap(region_);
   LogicalPartition partition = CObjectWrapper::unwrap(partition_);
+  IndexSpace launchSpace = runtime->get_index_partition_color_space_name(
+    partition.get_index_partition());
   Visualization::ImageDescriptor imageDescriptor = { gImageWidth, gImageHeight, 1 };
 
   gImageCompositor = new Visualization::ImageReduction(region, partition,
-    pFields, numPFields, imageDescriptor, ctx, runtime);
+    launchSpace, pFields, numPFields, imageDescriptor, ctx, runtime, 0);
 }
 ```
+
+The example above derives `launchSpace` from the partition because its partition
+colors exactly match its simulation ranks. If a partition also contains ghost,
+bloated, or empty colors, pass the independent index space containing only the
+simulation points that should launch render tasks.
 
 ##### cxx_render
 This entry point is called each time the application wants to perform a parallel rendering operation.

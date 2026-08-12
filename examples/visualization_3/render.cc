@@ -625,9 +625,12 @@ void cxx_initialize(legion_runtime_t runtime_,
   Context ctx = CObjectWrapper::unwrap(ctx_)->context();
   LogicalRegion region = CObjectWrapper::unwrap(region_);
   LogicalPartition partition = CObjectWrapper::unwrap(partition_);
+  IndexSpace launchSpace = runtime->get_index_partition_color_space_name(
+    partition.get_index_partition());
   ImageDescriptor imageDescriptor = { gImageWidth, gImageHeight, 1 };
   gImageCompositor = new ImageReduction(region, partition,
-                                        pFields, numPFields, imageDescriptor, ctx, runtime,
+                                        launchSpace, pFields, numPFields,
+                                        imageDescriptor, ctx, runtime,
                                         imageReductionMapperID);
 }
 
@@ -777,4 +780,3 @@ void cxx_terminate()
 {
   delete gImageCompositor;
 }
-

@@ -239,10 +239,12 @@ extern "C" {
     Context ctx = CObjectWrapper::unwrap(ctx_)->context();
     LogicalRegion region = CObjectWrapper::unwrap(region_);
     LogicalPartition partition = CObjectWrapper::unwrap(partition_);
+    IndexSpace launchSpace = runtime->get_index_partition_color_space_name(
+      partition.get_index_partition());
     Visualization::ImageDescriptor imageDescriptor = { gImageWidth, gImageHeight, 1 };
 
     gImageCompositor = new Visualization::ImageReduction(region, partition,
-      pFields, numPFields, imageDescriptor, ctx, runtime, 0);
+      launchSpace, pFields, numPFields, imageDescriptor, ctx, runtime, 0);
   }
 
 
