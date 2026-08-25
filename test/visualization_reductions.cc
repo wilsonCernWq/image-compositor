@@ -364,9 +364,21 @@ static void compositeTwoImages(Image image0, Image image1, ImageDescriptor image
   int Z1 = 1;
 #endif
   
-  compositeFunction(r0In, g0In, b0In, a0In, z0In, userdata0In, r1In, g1In, b1In, a1In, z1In, userdata1In,
-                    imageDescriptor.width, imageDescriptor.height,
-                    Z0, Z1, false);
+  if (compositeFunction != nullptr) {
+    compositeFunction(r0In, g0In, b0In, a0In, z0In, userdata0In, r1In, g1In, b1In, a1In, z1In, userdata1In,
+                      imageDescriptor.width, imageDescriptor.height,
+                      Z0, Z1, false);
+  } else {
+    BlendState blendState = {};
+    blendState.source = blendFuncSource;
+    blendState.destination = blendFuncDestination;
+    blendState.equation = blendEquation;
+    ImageReductionComposite::blendPixelsSlowly(
+        r0In, g0In, b0In, a0In, z0In, userdata0In,
+        r1In, g1In, b1In, a1In, z1In, userdata1In,
+        imageDescriptor.width, imageDescriptor.height,
+        Z0, Z1, false, blendState);
+  }
 }
 
 
