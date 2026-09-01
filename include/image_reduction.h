@@ -120,10 +120,11 @@ namespace Legion {
       typedef size_t Stride[ImageReduction::numPixelFields][image_region_dimensions];
 
       /**
-       * Initialize the image reduction framework.
-       * Be sure to call this before starting the Legion runtime.
-       *
-       * @param mapperID dynamically generated mapper ID (see runtime->generate_dynamic_mapper_id)
+       * Legacy entry point retained for source compatibility.  Task/projection
+       * registration now happens lazily, per-instance, from the constructor
+       * (see registerTasks()) using dynamic IDs, which requires a running
+       * Runtime.  This call is now a no-op; do not remove existing call
+       * sites, but no ordering with Runtime::start() is required any more.
        */
       static void preinitializeBeforeRuntimeStarts();
 
@@ -402,7 +403,7 @@ namespace Legion {
 
       FragmentOrderInfo fragmentOrderInfo(int layer) const;
 
-      static void registerTasks();
+      void registerTasks();
 
       static void addImageFieldsToRequirement(RegionRequirement &req);
 

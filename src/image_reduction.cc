@@ -122,6 +122,7 @@ ImageReduction::ImageReduction(LogicalRegion region,
 
   mBlendState.equation = GL_FUNC_ADD;
   mDepthFunction = 0;
+  registerTasks();
   createImageRegion(mSourceIndexSpace, mSourceImage, mSourceImageDomain,
                     mSourceImageFields, context);
   partitionImageByImageDescriptor(mSourceImage, context, runtime, imageDescriptor);
@@ -147,6 +148,7 @@ ImageReduction::ImageReduction(ImageDescriptor imageDescriptor,
   memset(&mBlendState, 0, sizeof(mBlendState));
   mBlendState.equation = GL_FUNC_ADD;
   mDepthFunction = 0;
+  registerTasks();
   createImageRegion(mSourceIndexSpace, mSourceImage, mSourceImageDomain,
                     mSourceImageFields, context);
   partitionImageByImageDescriptor(mSourceImage, context, runtime, imageDescriptor);
@@ -161,36 +163,58 @@ ImageReduction::ImageReduction(ImageDescriptor imageDescriptor,
 ImageReduction::~ImageReduction() = default;
 
 
-// this function should always be called prior to starting the Legion runtime
+// legacy entry point, retained for source compatibility; registration now
+// happens lazily from the constructor (see registerTasks()) once a Runtime
+// is available, so this is a no-op.
 
 void ImageReduction::preinitializeBeforeRuntimeStarts() {
-  registerTasks();
 }
 
 
 
-// this function should be called prior to starting the Legion runtime
-// its purpose is to register tasks with the same id on all nodes
+// Called from the constructor, after the Legion runtime has started, to
+// register the projection functor and task variants shared by all
+// ImageReduction instances, using dynamic IDs.
+//
+// Cross-rank ID agreement depends on running inside a control-replicated
+// context: ReplicateContext::generate_dynamic_{task,projection}_id perform a
+// collective, so every shard observes the same ID.  Outside a ReplicateContext
+// these generators are node-local and ranks can diverge.
+//
+// LIMITATION: register_task_variant broadcasts to every address space
+// (TaskVariantRegistrar::global_registration defaults to true), but
+// register_projection_functor is address-space-local; Legion warns that
+// registering it on every node is the application's responsibility.  That is
+// satisfied by the Regent/S3D driver, where main is __demand(__replicable) and
+// the mapper places one shard per rank, so every address space runs this.  It
+// is NOT satisfied by a non-replicated multi-rank driver (e.g. the
+// multi_instance test's non-replicable top-level task): only the rank that
+// constructs an ImageReduction registers the functor, and a composite slice
+// sent to any other rank fails with "Unable to find registered region
+// projection ID".  The robust fix is to perform this registration from a
+// global Runtime::perform_registration_callback, which would also silence
+// Legion's "dynamically registered outside of a registration callback"
+// warning.
 
 void ImageReduction::registerTasks() {
   if(mCompositeTaskID != 0) return;
 
-  mCompositeProjectionID = Legion::Runtime::generate_static_projection_id();
-  Runtime::preregister_projection_functor(
+  mCompositeProjectionID = mRuntime->generate_dynamic_projection_id();
+  mRuntime->register_projection_functor(
       mCompositeProjectionID, new CompositeProjectionFunctor());
 
   {
-    mCompositeTaskID = Legion::Runtime::generate_static_task_id();
+    mCompositeTaskID = mRuntime->generate_dynamic_task_id();
     TaskVariantRegistrar registrar(mCompositeTaskID, "composite_task");
     registrar.add_constraint(ProcessorConstraint(Processor::LOC_PROC));
     registrar.set_leaf(true);
-    Runtime::preregister_task_variant<composite_task>(registrar, "composite_task");
+    mRuntime->register_task_variant<composite_task>(registrar);
   }
   {
-    mDisplayTaskID = Legion::Runtime::generate_static_task_id();
+    mDisplayTaskID = mRuntime->generate_dynamic_task_id();
     TaskVariantRegistrar registrar(mDisplayTaskID, "display_task");
     registrar.add_constraint(ProcessorConstraint(Processor::LOC_PROC));
-    Runtime::preregister_task_variant<display_task>(registrar, "display_task");
+    mRuntime->register_task_variant<display_task>(registrar);
   }
 }
 
