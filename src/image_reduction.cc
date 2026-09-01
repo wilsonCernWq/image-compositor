@@ -106,6 +106,9 @@ ImageReduction::ImageReduction(LogicalRegion region,
   : mRuntime(runtime), mDepthFunction(0), mMapperID(mapperID),
     mSimulationKDTree(nullptr), mImageKDTree(nullptr)
 {
+  assert(mCompositeTaskID != 0 &&
+         "ImageReduction::preinitializeBeforeRuntimeStarts() must be called "
+         "before Runtime::start()");
   Domain domain = runtime->get_index_space_domain(context, launch_space);
   imageDescriptor.simulationLogicalRegion = region;
   imageDescriptor.simulationLogicalPartition = partition;
@@ -142,6 +145,9 @@ ImageReduction::ImageReduction(ImageDescriptor imageDescriptor,
                                MapperID mapperID)
   : mRuntime(runtime), mDepthFunction(0), mMapperID(mapperID),
     mSimulationKDTree(nullptr), mImageKDTree(nullptr) {
+  assert(mCompositeTaskID != 0 &&
+         "ImageReduction::preinitializeBeforeRuntimeStarts() must be called "
+         "before Runtime::start()");
   imageDescriptor.hasPartition = false;
   mImageDescriptor = imageDescriptor;
   memset(&mBlendState, 0, sizeof(mBlendState));
